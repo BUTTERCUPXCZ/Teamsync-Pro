@@ -1,0 +1,221 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============ USER & AUTH ============
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  password      String
+  avatarUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Supabase Auth ID (if using Supabase Auth)
+  authId        String?   @unique
+  
+  // OTP Fields for email verification and passwordless login
+  otp           String?
+  otpExpiresAt  DateTime?
+  otpAttempts   Int       @default(0)
+  isEmailVerified Boolean @default(false)
+  
+  // Relations
+  team          Team?     @relation(fields: [teamId], references: [id])
+  teamId        String?
+  ownedTeams    Team[]    @relation("TeamOwner")
+  tasks         Task[]    @relation("AssignedTasks")
+  messages      Message[]
+  notifications Notification[]
+  
+  // Simple role system
+  role          String    @default("MEMBER") // OWNER, ADMIN, MEMBER
+  
+  @@index([email])
+  @@index([teamId])
+  fileAttachments FileAttachment[]
+}
+
+// ============ TEAMS ============
+model Team {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  owner       User      @relation("TeamOwner", fields: [ownerId], references: [id])
+  ownerId     String
+  members     User[]
+  projects    Project[]
+  channels    Channel[]
+  
+  // Simple invitation system
+  inviteCode  String?   @unique
+  
+  @@index([ownerId])
+}
+
+// ============ PROJECTS ============
+model Project {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  color       String    @default("#3b82f6")
+  status      String    @default("ACTIVE") // ACTIVE, ARCHIVED
+  
+  // Relations
+  team        Team      @relation(fields: [teamId], references: [id])
+  teamId      String
+  tasks       Task[]
+  
+  // Simple dates
+  startDate   DateTime?
+  dueDate     DateTime?
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@index([teamId])
+  @@index([status])
+}
+
+// ============ TASKS ============
+model Task {
+  id          String    @id @default(uuid())
+  title       String
+  description String?
+  status      String    @default("TODO") // TODO, IN_PROGRESS, DONE
+  priority    String    @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  
+  // Relations
+  project     Project   @relation(fields: [projectId], references: [id])
+  projectId   String
+  assignee    User?     @relation("AssignedTasks", fields: [assigneeId], references: [id])
+  assigneeId  String?
+  
+  // Simple tracking
+  dueDate     DateTime?
+  completedAt DateTime?
+  
+  // For Kanban ordering
+  orderIndex  Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@index([projectId])
+  @@index([assigneeId])
+  @@index([status])
+  @@index([priority])
+  fileAttachments FileAttachment[]
+}
+
+// ============ CHAT ============
+model Channel {
+  id          String    @id @default(uuid())
+  name        String
+  type        String    @default("TEAM") // TEAM, DIRECT
+  description String?
+  
+  // Relations
+  team        Team?     @relation(fields: [teamId], references: [id])
+  teamId      String?
+  
+  // For direct messages
+  participantIds String[] // JSON array of user IDs for direct messages
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@index([teamId])
+  @@index([type])
+  messages Message[]
+}
+
+model Message {
+  id          String    @id @default(uuid())
+  content     String
+  channelId   String
+  userId      String
+  
+  // Relations
+  channel     Channel   @relation(fields: [channelId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+  
+  // For replies
+  replyToId   String?
+  replyTo     Message?  @relation("MessageReplies", fields: [replyToId], references: [id])
+  
+  // Simple attachments
+  attachments String[]  // Array of Supabase file URLs
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@index([channelId, createdAt])
+  @@index([userId])
+  messages Message[] @relation("MessageReplies")
+  fileAttachments FileAttachment[]
+}
+
+// ============ NOTIFICATIONS ============
+model Notification {
+  id          String    @id @default(uuid())
+  type        String    // TASK_ASSIGNED, MENTION, MESSAGE
+  title       String
+  content     String?
+  isRead      Boolean   @default(false)
+  
+  // Relations
+  user        User      @relation(fields: [userId], references: [id])
+  userId      String
+  
+  // Link to related entity
+  entityType  String?   // task, message, project
+  entityId    String?
+  
+  createdAt   DateTime  @default(now())
+  readAt      DateTime?
+  
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// ============ FILE ATTACHMENTS ============
+model FileAttachment {
+  id          String    @id @default(uuid())
+  name        String
+  url         String    // Supabase Storage URL
+  size        Int       // bytes
+  mimeType    String
+  
+  // Relations
+  task        Task?     @relation(fields: [taskId], references: [id])
+  taskId      String?
+  message     Message?  @relation(fields: [messageId], references: [id])
+  messageId   String?
+  uploadedBy  User      @relation(fields: [uploadedById], references: [id])
+  uploadedById String
+  
+  createdAt   DateTime  @default(now())
+  
+  @@index([taskId])
+  @@index([messageId])
+  @@index([uploadedById])
+}
